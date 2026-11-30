@@ -289,7 +289,7 @@ def loop(stop_event: Event | None = None) -> None:
                             _log(log, f"Skipped optional footage copy: {exc}")
                             prepared = {"active": False, "generated": False}
                     else:
-                        _log(log, "No saved footage copy; rendering the saved footage timeline")
+                        log("No saved footage copy; rendering the saved footage timeline")
                         prepared = {"active": False, "generated": False}
                     if prepared.get("active"):
                         options = render_options_for_footage(options, read_project_state(job.project_id) or {})
