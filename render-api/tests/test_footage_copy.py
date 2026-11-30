@@ -136,6 +136,42 @@ class FootageCopyTests(unittest.TestCase):
         self.assertEqual(saved["footageCopy"]["status"], "ready")
         self.assertEqual(saved["script"], "Office space in Houston near Chinatown.")
 
+    def test_silent_visual_clip_does_not_block_footage_copy(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            projects = Path(temp_dir) / "projects"
+            root = projects / "p-silent"
+            footage = root / "input" / "footage"
+            footage.mkdir(parents=True)
+            (footage / "transition.mp4").write_bytes(b"silent")
+            (footage / "spoken.mp4").write_bytes(b"spoken")
+            state = {
+                "title": "Office tour",
+                "language": "en-US",
+                "sourceFootage": [
+                    {"name": "transition.mp4", "title": "Brand transition", "showTitle": False},
+                    {"name": "spoken.mp4", "title": "", "showTitle": False},
+                ],
+            }
+            (root / "input" / "project_state.json").write_text(json.dumps(state), encoding="utf-8")
+            (root / "input" / "scenes.json").write_text(json.dumps({"sourceFootage": [], "scenes": []}), encoding="utf-8")
+
+            with patch.object(storage, "PROJECTS_ROOT", projects), patch(
+                "app.footage_copy._clip_has_audio", side_effect=lambda path: path.name == "spoken.mp4"
+            ):
+                result = prepare_footage_copy(
+                    "p-silent",
+                    transcribe=lambda path, *_args: "Welcome to this office." if path.name == "spoken.mp4" else "",
+                    lead_lines=lambda *_args: ["Office tour", "Houston", "Schedule a visit"],
+                    transition_title=lambda _outgoing, incoming, *_args: incoming.split()[0],
+                    youtube_description=lambda _title, transcript: transcript,
+                    tiktok_caption=lambda *_args: "",
+                )
+            saved = json.loads((root / "input" / "project_state.json").read_text(encoding="utf-8"))
+
+        self.assertTrue(result["generated"])
+        self.assertEqual(saved["sourceFootage"][0]["title"], "Brand transition")
+        self.assertEqual(saved["sourceFootage"][1]["title"], "Welcome")
+
 
 if __name__ == "__main__":
     unittest.main()

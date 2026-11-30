@@ -8,6 +8,7 @@ from __future__ import annotations
 import fcntl
 import json
 import re
+import subprocess
 import time
 import unicodedata
 from pathlib import Path
@@ -187,6 +188,31 @@ def _default_transcribe(path: Path, work_dir: Path, language: str) -> str:
 
     cues = transcribe_video(path, work_dir, language=language or None)
     return " ".join(cue.text.strip() for cue in cues if getattr(cue, "text", "").strip()).strip()
+
+
+def _clip_has_audio(path: Path) -> Optional[bool]:
+    """Return whether a readable clip has audio; keep probe failures distinct."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return bool(result.stdout.strip())
 
 
 def _default_lead_lines(title: str, transcript: str, language: str) -> list[str]:
@@ -396,15 +422,22 @@ def _prepare_footage_copy_locked(
     title = str(state.get("title") or pid)
     _log(log, f"Transcribing {len(names)} source clips")
     parts: list[str] = []
+    clip_transcripts: dict[str, str] = {}
     work_root = p_work(pid) / "lead-transcripts"
     for index, name in enumerate(names):
         _progress(progress, "TRANSCRIBE", index / max(len(names), 1) * 0.55)
         source = project_asset_path(pid, "footage", name)
         text = transcribe(source, work_root / name, language).strip()
         if not text:
+            if _clip_has_audio(source) is False:
+                _log(log, f"Skipped silent visual clip: {name}")
+                continue
             raise FootageCopyError(f"The footage transcript is empty: {name}")
         parts.append(text)
+        clip_transcripts[name] = text
         _log(log, f"Transcribed {name} ({len(text)} characters)")
+    if not parts:
+        raise FootageCopyError("No spoken footage transcript was available")
     transcript = "\n\n".join(parts)
 
     _progress(progress, "LEAD_CARD", 0.62)
@@ -415,12 +448,23 @@ def _prepare_footage_copy_locked(
     _log(log, "Lead card: " + " | ".join(lines))
 
     _progress(progress, "TRANSITIONS", 0.74)
-    clip_titles = []
-    for part in parts:
-        clip_titles.append(transition_title(part[:160], part[-160:], part[:1200], language))
+    previous = {str(item.get("name") or ""): item for item in ordered_footage(state)}
+    clip_titles = {
+        name: (
+            transition_title(text[:160], text[-160:], text[:1200], language)
+            if (text := clip_transcripts.get(name))
+            else str((previous.get(name) or {}).get("title") or "Visual transition").strip()
+        )
+        for name in names
+    }
     transitions = {
-        str(index): transition_title(parts[index][:160], parts[index + 1][:160], parts[index + 1][:1200], language)
-        for index in range(len(parts) - 1)
+        str(index): transition_title(
+            clip_transcripts.get(names[index], clip_titles[names[index]])[:160],
+            clip_transcripts.get(names[index + 1], clip_titles[names[index + 1]])[:160],
+            clip_transcripts.get(names[index + 1], clip_titles[names[index + 1]])[:1200],
+            language,
+        )
+        for index in range(len(names) - 1)
     }
     _log(log, "Transitions: " + json.dumps(transitions, ensure_ascii=False))
 
@@ -445,11 +489,10 @@ def _prepare_footage_copy_locked(
     if caption:
         state["tiktokCaption"] = caption
         state["tiktokCaptionProvenance"] = {"generatedBy": "ollama", "source": "footage-transcript"}
-    previous = {str(item.get("name") or ""): item for item in ordered_footage(state)}
     state["sourceFootage"] = [
         {
             "name": name,
-            "title": clip_titles[index],
+            "title": clip_titles[name],
             "showTitle": bool((previous.get(name) or {}).get("showTitle")),
         }
         for index, name in enumerate(names)
@@ -464,12 +507,12 @@ def _prepare_footage_copy_locked(
     state["projectId"] = pid
     state["updatedAt"] = time.time()
     save_project_state(pid, state, project_name=str(state.get("title") or pid))
-    _update_scenes(pid, names, clip_titles, state)
+    _update_scenes(pid, names, [clip_titles[name] for name in names], state)
     summary = p_work(pid) / "footage-copy.json"
     summary.write_text(json.dumps({
         "lead": lines,
         "transitions": transitions,
-        "clipTitles": clip_titles,
+        "clipTitles": [clip_titles[name] for name in names],
     }, indent=2), encoding="utf-8")
     _progress(progress, "SAVE", 0.98)
     _log(log, "Footage transcript copy saved")
