@@ -954,6 +954,34 @@ def _extract_footage_poster(source: Path, destination: Path, log: Optional[LogFu
     return destination
 
 
+def _footage_canvas_size(source: Path) -> tuple[int, int]:
+    """Return the standard canvas matching a source clip's orientation."""
+
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            str(source),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    try:
+        width, height = (int(value) for value in result.stdout.strip().split(",", 1))
+    except (TypeError, ValueError):
+        return 1920, 1080
+    return (1080, 1920) if height > width else (1920, 1080)
+
+
 def _prepare_footage_clip(
     source: Path,
     destination: Path,
@@ -961,6 +989,8 @@ def _prepare_footage_clip(
     preset: str,
     crf: str,
     log: Optional[LogFunc],
+    canvas_width: int = 1920,
+    canvas_height: int = 1080,
 ) -> Path:
     """Normalize creator footage for deterministic concat while retaining its audio."""
 
@@ -974,8 +1004,9 @@ def _prepare_footage_clip(
         [
             "-vf",
             (
-                "scale=1920:1080:force_original_aspect_ratio=decrease,"
-                "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p"
+                f"scale={canvas_width}:{canvas_height}:force_original_aspect_ratio=decrease,"
+                f"pad={canvas_width}:{canvas_height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                "setsar=1,format=yuv420p"
             ),
             "-r",
             str(fps),
@@ -1595,6 +1626,8 @@ def _apply_spoken_captions(
     log: Optional[LogFunc],
     progress: Optional[ProgressFunc],
     content_windows: Optional[List[tuple[float, float]]] = None,
+    width: int = 1920,
+    height: int = 1080,
 ) -> None:
     """Caption recorded speech or the exact narration used by photo scenes."""
     from app.video_captions import burn_captions, script_cues, transcribe_video
@@ -1636,8 +1669,8 @@ def _apply_spoken_captions(
         source,
         destination,
         cues,
-        width=1920,
-        height=1080,
+        width=width,
+        height=height,
         sidecar_base=destination.with_suffix(""),
         fps=fps,
         preset=preset,
@@ -1700,6 +1733,10 @@ def _render_source_footage_project(
     transition_mode = str(hyperframes_binding.get("sceneTransitionMode") or "traditional").strip().lower()
 
     supported_extensions = {".mov", ".mp4", ".m4v", ".webm"}
+    first_footage_name = Path(str(footage[0].get("filename") or "")).name if footage else ""
+    first_footage_path = input_dir / "footage" / first_footage_name
+    canvas_width, canvas_height = _footage_canvas_size(first_footage_path)
+    _log(log, f"Preserving source-footage orientation on {canvas_width}x{canvas_height} canvas")
     prepared_clips: List[Path] = []
     posters: List[Path] = []
     normalized_footage: List[Dict[str, Any]] = []
@@ -1721,6 +1758,8 @@ def _render_source_footage_project(
             preset,
             crf,
             log,
+            canvas_width,
+            canvas_height,
         )
         title = str(item.get("title") or "").strip()
         if title and _truthy(item.get("showTitle")):
@@ -1867,6 +1906,8 @@ def _render_source_footage_project(
             language=opts.get("ttsLanguage") or video_meta.get("language") or video_meta.get("lang"),
             fps=fps, preset=preset, crf=crf, log=log, progress=progress,
             content_windows=_caption_content_windows(scene_files, prepared_clips),
+            width=canvas_width,
+            height=canvas_height,
         )
     else:
         if assembled_path != final_path:

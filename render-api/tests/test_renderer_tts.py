@@ -620,6 +620,32 @@ class RendererTTSTest(TestCase):
         self.assertNotIn("crop=1920:1080", filter_graph)
         self.assertNotIn("zoompan", filter_graph)
 
+    def test_footage_canvas_size_preserves_portrait_sources(self):
+        completed = mock.Mock(stdout="1080,1920\n")
+        with mock.patch.object(renderer.subprocess, "run", return_value=completed):
+            self.assertEqual(renderer._footage_canvas_size(Path("portrait.mp4")), (1080, 1920))
+
+    def test_footage_canvas_size_preserves_landscape_sources(self):
+        completed = mock.Mock(stdout="1920,1080\n")
+        with mock.patch.object(renderer.subprocess, "run", return_value=completed):
+            self.assertEqual(renderer._footage_canvas_size(Path("landscape.mp4")), (1920, 1080))
+
+    def test_prepare_footage_clip_uses_portrait_canvas(self):
+        commands = []
+
+        def fake_run(command, log=None):
+            commands.append(command)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(renderer, "run", side_effect=fake_run), mock.patch.object(renderer, "_footage_has_audio", return_value=True):
+            source = Path(tmp) / "portrait.mp4"
+            destination = Path(tmp) / "prepared.mp4"
+            source.write_bytes(b"recorded portrait")
+            renderer._prepare_footage_clip(source, destination, 30, "medium", "18", None, 1080, 1920)
+
+        video_filter = commands[0][commands[0].index("-vf") + 1]
+        self.assertIn("scale=1080:1920", video_filter)
+        self.assertIn("pad=1080:1920", video_filter)
+
     def test_motion_clip_plays_once_stretches_to_scene_and_pads_short_audio(self):
         commands = []
 
