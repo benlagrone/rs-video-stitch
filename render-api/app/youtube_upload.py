@@ -38,6 +38,12 @@ YOUTUBE_CHANNEL_PROFILES = {
         "handle": "",
         "fallbackIconUrl": "/media-studio/brand-assets/animal-safari-kids.png",
     },
+    "garcia": {
+        "label": "Attorney Israel Garcia",
+        "expectedChannelId": "UCFgtis8ERY3okhMJlRIMeSQ",
+        "handle": "@AttorneyIsraelGarcia",
+        "fallbackIconUrl": "",
+    },
 }
 YOUTUBE_PROFILES = {profile: details["label"] for profile, details in YOUTUBE_CHANNEL_PROFILES.items()}
 YOUTUBE_PROFILE_ALIASES = {"bible": "animals"}

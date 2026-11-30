@@ -98,6 +98,7 @@ class YouTubeProfileTests(unittest.TestCase):
             "english": {"profile": "english", "authenticated": True, "metadataAuthorized": True},
             "mandarin": {"profile": "mandarin", "authenticated": False, "metadataAuthorized": False},
             "animals": {"profile": "animals", "authenticated": False, "metadataAuthorized": False},
+            "garcia": {"profile": "garcia", "authenticated": False, "metadataAuthorized": False},
         }
         youtube = MagicMock()
         youtube.channels.return_value.list.return_value.execute.return_value = {
@@ -119,13 +120,15 @@ class YouTubeProfileTests(unittest.TestCase):
         ), patch.object(youtube_upload, "authenticate_youtube", return_value=youtube):
             catalog = youtube_upload.youtube_channel_catalog(force=True)
 
-        self.assertEqual([channel["profile"] for channel in catalog], ["english", "mandarin", "animals"])
+        self.assertEqual([channel["profile"] for channel in catalog], ["english", "mandarin", "animals", "garcia"])
         self.assertEqual(catalog[0]["channelName"], "LeCrown Properties")
         self.assertEqual(catalog[0]["iconUrl"], "https://example.test/lecrown.jpg")
         self.assertTrue(catalog[0]["matchesExpectedChannel"])
         self.assertEqual(catalog[1]["channelName"], "皇冠物业")
         self.assertEqual(catalog[2]["channelName"], "Animals")
         self.assertIn("animal-safari-kids.png", catalog[2]["iconUrl"])
+        self.assertEqual(catalog[3]["channelName"], "Attorney Israel Garcia")
+        self.assertEqual(catalog[3]["expectedChannelId"], "UCFgtis8ERY3okhMJlRIMeSQ")
 
     def test_authorization_state_identifies_the_profile(self):
         with tempfile.TemporaryDirectory() as temp_dir, patch.dict(
