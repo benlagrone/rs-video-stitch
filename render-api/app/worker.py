@@ -18,7 +18,8 @@ from app.bible_workflow import (
     repair_and_animate_bible_scene,
     regenerate_bible_scene_stills,
 )
-from app.footage_copy import prepare_footage_copy, render_options_for_footage
+from app.footage_copy import FootageCopyError, prepare_footage_copy, render_options_for_footage
+from app.gpu_admission import GpuAdmissionError
 from app.grok_video_workflow import run_grok_video_job
 from app.suite_workflow import run_suite_blockout, run_suite_scene_video
 from app.storage import ROOT as STORAGE_ROOT, job_log_path, p_input, p_work, read_project_state
@@ -274,11 +275,16 @@ def loop(stop_event: Event | None = None) -> None:
                             progress=progress,
                             log=log,
                         )
-                    prepared = prepare_footage_copy(
-                        job.project_id,
-                        progress=lambda stage, value: progress(stage, value * 0.25),
-                        log=log,
-                    )
+                    try:
+                        prepared = prepare_footage_copy(
+                            job.project_id,
+                            progress=lambda stage, value: progress(stage, value * 0.25),
+                            log=log,
+                        )
+                    except (FootageCopyError, GpuAdmissionError) as exc:
+                        # Source footage remains renderable when the optional AI copy pass is unavailable.
+                        _log(log, f"Skipped optional footage copy: {exc}")
+                        prepared = {"active": False, "generated": False}
                     if prepared.get("active"):
                         options = render_options_for_footage(options, read_project_state(job.project_id) or {})
 
